@@ -7,6 +7,8 @@ on:
   schedule:
     # KST 07:37 with a second start at 07:53 if the first request is missed.
     - cron: '37,53 22 * * *'
+    # One more opportunity at 08:17 KST. The ledger skips completed issues.
+    - cron: '17 23 * * *'
 concurrency:
   group: lp-watch-production
   cancel-in-progress: false
@@ -29,28 +31,46 @@ jobs:
       - name: Check delivery window and previous issue
         id: slot
         run: node daily.mjs gate
-      - name: Check formatting and refresh official sources
+      - name: Check formatting and refresh public sources
         if: steps.slot.outputs.run == 'true'
         run: |
           node daily.mjs test
           node daily.mjs refresh
       - name: Upload only the static page
+        id: upload
+        continue-on-error: ${{ github.event_name == 'schedule' }}
         if: steps.slot.outputs.run == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: public
           retention-days: 1
       - name: Publish dashboard
-        if: steps.slot.outputs.run == 'true'
+        if: steps.upload.outcome == 'success'
+        id: deploy
+        continue-on-error: ${{ github.event_name == 'schedule' }}
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Verify public page
-        if: steps.slot.outputs.run == 'true'
+        if: steps.deploy.outcome == 'success'
+        id: verify
+        continue-on-error: ${{ github.event_name == 'schedule' }}
         run: node daily.mjs verify
-      - name: Reserve the issue once before sending
+      - name: Prepare the issue locally
         if: steps.slot.outputs.run == 'true' && github.event_name == 'schedule'
         id: issue
         run: node daily.mjs claim
-      - name: Save public data and duplicate checks
+      - name: Check private recipient without sending
+        if: github.event_name != 'schedule' || (steps.slot.outputs.run == 'true' && steps.issue.outputs.send == 'false')
+        env:
+          LP_BOT_TOKEN: ${{ secrets.LP_BOT_TOKEN }}
+          LP_OWNER_CHAT_ID: ${{ secrets.LP_OWNER_CHAT_ID }}
+        run: node daily.mjs check
+      - name: Deliver a single private briefing at 08 KST
+        if: github.event_name == 'schedule' && steps.issue.outputs.send == 'true'
+        env:
+          LP_BOT_TOKEN: ${{ secrets.LP_BOT_TOKEN }}
+          LP_OWNER_CHAT_ID: ${{ secrets.LP_OWNER_CHAT_ID }}
+        run: node daily.mjs send
+      - name: Save verified data and confirmed deliveries only
         if: steps.slot.outputs.run == 'true'
         run: |
           git config user.name 'github-actions[bot]'
@@ -60,17 +80,8 @@ jobs:
           if [ -f ledger.json ]; then git add -- ledger.json; fi
           if ! git diff --cached --quiet; then
             git commit -m 'Refresh LP Watch public data'
-            git push origin HEAD:main
+            git push origin HEAD:main || (sleep 5 && git push origin HEAD:main) || (sleep 10 && git push origin HEAD:main)
           fi
-      - name: Check private recipient without sending
-        if: github.event_name != 'schedule' || (steps.slot.outputs.run == 'true' && steps.issue.outputs.send == 'false')
-        env:
-          LP_BOT_TOKEN: ${{ secrets.LP_BOT_TOKEN }}
-          LP_OWNER_CHAT_ID: ${{ secrets.LP_OWNER_CHAT_ID }}
-        run: node daily.mjs check
-      - name: Deliver one private briefing at 08 KST
-        if: github.event_name == 'schedule' && steps.issue.outputs.send == 'true'
-        env:
-          LP_BOT_TOKEN: ${{ secrets.LP_BOT_TOKEN }}
-          LP_OWNER_CHAT_ID: ${{ secrets.LP_OWNER_CHAT_ID }}
-        run: node daily.mjs send
+      - name: Report dashboard publication issues independently
+        if: steps.slot.outputs.run == 'true' && steps.verify.outcome != 'success'
+        run: exit 1
