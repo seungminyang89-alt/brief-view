@@ -480,6 +480,441 @@ return {sources,extra}
 })()
 
 
+// larger
+const larger=(()=>{
+// Dated cards on investment managers' own newsrooms. Railpen renders its
+// latest cards on its home page, not the JS-dependent archive page.
+const sources = Object.freeze([
+  {lp:'APG',url:'https://assetmanagement.apg.nl/news-insights/',meta:['네덜란드','연기금 운용사','APG 자산운용']},
+  {lp:'ISIF',url:'https://www.isif.ie/news',meta:['아일랜드','국부펀드','아일랜드 전략투자펀드']},
+  {lp:'Railpen',url:'https://www.railpen.com/',meta:['영국','연기금 운용사','영국 철도연금 운용사']},
+  {lp:'Aware Super',url:'https://aware.com.au/member/about-us/newsroom',meta:['호주','연기금','어웨어 슈퍼']}
+].map(Object.freeze))
+const months='january february march april may june july august september october november december'.split(' ')
+const clean=(s='')=>s.replace(/<[^>]+>/g,' ').replace(/&(?:amp|#38);/ig,'&').replace(/&#x20ac;/ig,'€').replace(/&#xa3;/ig,'£')
+ .replace(/&(?:rsquo|#x2019|#8217|#39);/ig,'’').replace(/&(?:nbsp|#xa0|#160);/ig,' ').replace(/\s+/g,' ').trim()
+function stamp(raw){
+  const m=clean(raw).match(/^(\d{1,2}) ([a-z]{3,9}) (20\d\d)$/i)
+  if(!m)return ''
+  const month=months.findIndex(t=>t===m[2].toLowerCase()||t.slice(0,3)===m[2].toLowerCase())+1
+  const iso=m[3]+'-'+String(month).padStart(2,'0')+'-'+m[1].padStart(2,'0')
+  return Number.isFinite(Date.parse(iso))&&new Date(iso).toISOString().slice(0,10)===iso?iso:''
+}
+const amount=s=>s.replace(/ (million|billion)|m$/i,a=>a.trim().toLowerCase()==='billion'?'bn':'mn')
+function summarize(lp,en,excerpt){
+  const result=(ko,kind='news')=>({ko,en,kind})
+  let m
+  if(lp==='APG'){
+    m=en.match(/^APG invests ([$€£][\d,.]+ (?:million|billion)) with ([A-Z][a-zA-Z &-]{1,45}) in (US student housing|European infrastructure|US real estate)$/)
+    if(m)return result('APG, '+m[2]+'와 '+({'US student housing':'미국 학생주택','European infrastructure':'유럽 인프라','US real estate':'미국 부동산'})[m[3]]+'에 '+amount(m[1])+' 투자')
+    m=en.match(/^APG and ([A-Z][a-zA-Z &-]{1,45}) expand Dutch residential portfolio with ([$€£][\d,.]+ (?:million|billion)) investment$/)
+    if(m)return result('APG·'+m[1]+', 총 '+amount(m[2])+' 투자로 네덜란드 주거용 부동산 포트폴리오 확대','coinvest')
+    m=en.match(/^APG commits ([$€£][\d,.]+ (?:million|billion)) to ([A-Z][a-zA-Z &-]{1,45})[’']s North American data center strategy$/)
+    if(m)return result('APG, '+m[2]+'의 북미 데이터센터 투자 전략에 '+amount(m[1])+' 출자 약정')
+    m=en.match(/^APG acquires ([$€£][\d,.]+ (?:million|billion)) Dutch mortgage portfolio on behalf of ABP$/)
+    if(m)return result('APG, ABP를 대신해 네덜란드 주택담보대출 포트폴리오 '+amount(m[1])+' 인수')
+  }
+  if(lp==='ISIF'){
+    m=en.match(/^ISIF commits (up to )?(€[\d,.]+m) into two energy transition vehicles managed by ([A-Z][a-zA-Z &-]{1,45})$/)
+    if(m)return result('ISIF, '+m[3].replace(' and ','·')+'의 에너지 전환 투자기구 2곳에 '+(m[1]?'최대 ':'')+amount(m[2])+' 출자 약정')
+    m=en.match(/^ISIF announces (€[\d,.]+m) commitment to (€[\d,.]+m) housing joint venture(?: to support .+)?$/)
+    if(m)return result('ISIF, '+amount(m[2])+' 규모 주택 합작법인에 '+amount(m[1])+' 출자 약정','coinvest')
+  }
+  if(lp==='Railpen'){
+    m=en.match(/^Railpen invests in (?:quantum computing leader )?([A-Z][a-zA-Z0-9 -]{1,42}) as part of ([$€£][\d,.]+ (?:million|billion)) Series ([A-F]) round$/)
+    if(m)return result('Railpen, '+m[1]+'의 총 '+amount(m[2])+' 규모 시리즈 '+m[3]+' 투자 라운드 참여')
+  }
+  if(lp==='Aware Super'&&en==='Super savings help fuel Brisbane Olympic boost'&&/superannuation sector is playing an increasingly important role in financing/.test(excerpt)){
+    return result('호주 연기금, 브리즈번 올림픽을 앞두고 도시 개발 자금 조달에서 역할 확대','market')
+  }
+  return {}
+}
+function parse(src,html,today){
+  const found=new Map()
+  const add=(href,raw,title,path,excerpt='')=>{
+    const date=stamp(raw),en=clean(title)
+    if(!date||date>today||!href||en.length<8||en.length>300||/[<>@\p{C}]|&(?:#\w+|\w+);|https?:|www\.|□/iu.test(en))return
+    const origin=new URL(src.url).origin
+    const route=href.startsWith(origin+'/')?href.slice(origin.length):href
+    if(!path.test(route))return
+    const url=origin+route
+    found.set(url,{lp:src.lp,url,date,title:en,...summarize(src.lp,en,excerpt)})
+  }
+  const page=html.replace(/<!--[\s\S]*?-->|<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
+  if(src.lp==='APG'||src.lp==='ISIF'){
+    for(const [,attrs,card] of page.matchAll(/<a\b([^>]+)>([\s\S]*?)<\/a\s*>/gi)){
+      const url=attrs.match(/\bhref="([^"]+)"/i)?.[1]
+      if(src.lp==='APG'){
+        const raw=card.match(/class="latest-publication-card__date">\s*<span>([^<]+)<\/span>/i)?.[1]
+        const title=card.match(/<h3\b[^>]*class="latest-publication-card__title\b[^>]*>([\s\S]*?)<\/h3>/i)?.[1]
+        add(url,raw,title,/^\/publications\/[a-z0-9-]+\/?$/)
+      }else{
+        const m=card.match(/<time\b[^>]*datetime="([^"]+)"[^>]*>([^<]+)<\/time>/i)
+        if(!m||stamp(m[2])!==m[1])continue
+        add(url,m[2],card.match(/<p class="block__name">([\s\S]*?)<\/p>/i)?.[1],/^\/news\/[a-z0-9-]+\/?$/)
+      }
+    }
+  }else if(src.lp==='Railpen'){
+    for(const card of page.split(/<p class="card__date\b[^>]*>/i).slice(1)){
+      const raw=card.split('<')[0],date=stamp(raw)
+      const url=card.match(/<a\b[^>]* href="([^"]+)"/i)?.[1]
+      const title=card.match(/<h3 class="card__title\b[^>]*>([\s\S]*?)<\/h3>/i)?.[1]
+      const byline=card.match(/<\/h3>\s*<div\b[^>]*>\s*<p>\s*(\d\d? [a-z]+ 20\d\d)\b/i)?.[1]
+      if(byline&&stamp(byline)!==date)continue
+      if(date&&url?.includes('/'+date.slice(0,4)+'/'))add(url,raw,title,/^\/news-media\/20\d\d\/[a-z0-9-]+\/?$/)
+    }
+  }else{
+    for(const card of page.split(/<div class="contenttile">/i).slice(1)){
+      const title=card.match(/<h3 class="contenttile-textimage__content-title">([\s\S]*?)<\/h3>/i)?.[1]
+      const raw=card.match(/<p>([^<]+)<\/p>/i)?.[1]
+      const url=card.match(/<a\b[^>]* href="([^"]+)"/i)?.[1]
+      const date=stamp(raw)
+      if(date&&url?.includes('/'+months[+date.slice(5,7)-1]+'-'+date.slice(0,4)+'/'))add(url,raw,title,/^\/member\/about-us\/newsroom\/[a-z]+-20\d\d\/[a-z0-9-]+\/?$/,clean(card))
+    }
+  }
+  return [...found.values()]
+}
+async function request(url){
+  const res=await fetch(url,{signal:AbortSignal.timeout(12500),redirect:'error',headers:{Accept:'text/html'}})
+  if(!res.ok||!res.headers.get('content-type')?.includes('text/html'))throw Error('Newsroom unavailable')
+  const chunks=[]
+  let size=0
+  for await(const b of res.body){
+    if((size+=b.byteLength)>3000000)throw Error('Response too large')
+    chunks.push(b)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+async function collect(today,read=request){
+  const cutoff=new Date(Date.parse(today)-34*86400000).toISOString().slice(0,10)
+  const result=await Promise.all(sources.map(async src=>{
+    let rows=[]
+    try{rows=parse(src,await read(src.url),today)}catch{}
+    const items=rows.filter(x=>x.date>=cutoff&&(
+      x.ko||/\b(?:invests?|investments?|commits?|commitments?|partners? with|joint venture|portfolio|acquires?|acquisition|stake|infrastructure|asset allocation|pension funds?|real estate|private (?:credit|equity|markets)|funding|returns?|divests?|sells?)\b/i.test(x.title)
+    )&&!/\b(?:appoints?|appointed|interview|award|careers?|retirement|payments?|scam|savings advice)\b/i.test(x.title))
+    return {items,check:{lp:src.lp,ok:rows.length>0,count:items.length}}
+  }))
+  return {checks:result.map(x=>x.check),items:result.flatMap(x=>x.items).sort((a,b)=>b.date.localeCompare(a.date))}
+}
+
+return {sources,collect}
+})()
+
+
+// partners
+const partners=(()=>{
+// Official institutional investors' public releases. Use the date on a card / feed,
+// never a crawler timestamp. Project financings must not be labelled LP commitments.
+const sources=[
+ ['BCI','https://www.bci.ca/feed/','캐나다','공적자산운용기관','브리티시컬럼비아주 투자공사',/^\/news\/article\/[a-z0-9-]+\/?$/i],
+ ['AIMCo','https://www.aimco.ca/insights','캐나다','공적자산운용기관','앨버타주 투자공사',/^\/insights\/[a-z0-9-]+\/?$/i],
+ ['OMERS','https://www.omersinfrastructure.com/news','캐나다','연기금','온타리오주 지방공무원연금',/^\/news\/[a-z0-9-]+\/?$/i],
+ ['Norfund','https://www.norfund.no/feed/','노르웨이','개발금융기관','노르웨이 개발투자기금',/^\/[a-z0-9-]+\/?$/i],
+ ['FMO','https://www.fmo.nl/news','네덜란드','개발금융기관','네덜란드 개발금융공사',/^\/news-detail\/[a-f0-9-]{36}\/[a-z0-9-]+\/?$/i],
+ ['EIB','https://www.eib.org/en/press/all/index.rss','유럽','개발금융기관','유럽투자은행',/^\/en\/press\/all\/20\d\d-\d+-[a-z0-9-]+\/?$/i]
+].map(([lp,url,c,t,n,path])=>({lp,url,meta:[c,t,n],path}))
+
+function clean(s=''){
+ return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ')
+  .replace(/&(?:amp|#0*38);/gi,'&').replace(/&(?:nbsp|#160);/gi,' ').replace(/&(?:rsquo|#8217|#0*39);/gi,'’')
+  .replace(/&(?:euro|#8364);/gi,'€').replace(/&(?:ndash|#8211);/gi,'–').replace(/\s+/g,' ').trim()
+}
+function iso(s){
+ const m=/^(?:[A-Za-z]{3}, )?(?:(\d\d?) ([A-Za-z]{3,9})|([A-Za-z]{3,9}) (\d\d?),) (20\d\d)(?: \d\d:\d\d:\d\d (?:GMT|[+-]\d{4}))?$/.exec(clean(s))
+ if(!m)return ''
+ const month='january february march april may june july august september october november december'.split(' ').findIndex(x=>[x,x.slice(0,3)].includes((m[2]||m[3]).toLowerCase()))+1
+ const d=m[5]+'-'+String(month).padStart(2,'0')+'-'+(m[1]||m[4]).padStart(2,'0')
+ return Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d)?d:''
+}
+function* cards(lp,h){
+ if(lp==='AIMCo'){
+  for(const c of h.split(/class="tile__date\b[^"]*"[^>]*>/).slice(1)){
+   const m=c.slice(0,1800).match(/^\s*([^<]+)<\/div>[\s\S]*?<h3\b[^>]*>([^<]+)<\/h3>[\s\S]*?<a href="([^"]+)"/)
+   if(m)yield [m[1],m[2],m[3]]
+  }
+ }else if(lp==='FMO'){
+  for(const c of h.split(/class=['"]TitleBlock__date['"]>/).slice(1)){
+   const m=c.slice(0,1800).match(/^([^<]+)<\/span>\s*<h2\b[^>]*>([^<]+)<\/h2>[\s\S]*?<a href=['"]([^'"]+)['"]/)
+   if(m)yield [m[1],m[2],m[3]]
+  }
+ }else if(lp==='OMERS'){
+  for(const [,link,c] of h.matchAll(/<a [^>]*href="(\/?news\/[\w-]+)"[^>]*>([\s\S]*?)<\/a>/gi)){
+   const m=c.match(/<h2\b[^>]*>([^<]+)<\/h2>\s*<\/div>\s*<p[^>]*>([^<]+)<\/p>/)
+   if(m)yield [m[2],m[1],link]
+  }
+ }else{
+  for(const [,c] of h.matchAll(/<item>([\s\S]*?)<\/item>/gi)){
+   yield [c.match(/<pubDate>([^<]+)<\/pubDate>/i)?.[1],c.match(/<title>([\s\S]*?)<\/title>/i)?.[1],c.match(/<link>([^<]+)<\/link>/i)?.[1]]
+  }
+ }
+}
+const place=s=>new Map([['Italy','이탈리아'],['Egypt','이집트'],['India','인도'],['Panama','파나마'],['Brazil','브라질'],['Mexico','멕시코'],['Indonesia','인도네시아'],['Spain','스페인'],['Poland','폴란드'],['Portugal','포르투갈'],['Germany','독일'],['Türkiye','튀르키예']]).get(s)||s
+function describe(lp,t){
+ if(/\b(?:rumour|may|could|explores?|aims?|plans?|proposed|seeks?|awards?|appoints?|hires?|intends?|expects?|targets?)\b/i.test(t))return
+ let m
+ if((m=t.match(/^(.{2,58}) (?:agree(?:s)? to acquire|(?:enter|enters) into (?:an )?agreement to acquire) (.{2,62})$/i)))
+  return m[1]+', '+m[2]+' 인수 합의'
+ if((m=t.match(/^(.{2,54}) (?:acquires?|purchase(?:s)?) (?:a )?([\d.]+)% stake in (.{2,65})$/i)))return m[1]+', '+m[3]+' 지분 '+m[2]+'% 인수'
+ if((m=t.match(/^(.{2,55}) (?:invests?) (up to )?(USD |EUR |€|\$|£)([\d.]+) (million|billion) in (.{2,66})$/i)))
+  return m[1]+', '+m[6]+'에 '+(m[2]?'최대 ':'')+m[3]+m[4]+(m[5].toLowerCase()==='million'?'mn':'bn')+' 투자'
+ if((m=t.match(/^(.{2,55}) (?:commits?|pledges?) (up to )?(USD |EUR |€|\$|£)([\d.]+) (million|billion) to (.{3,76}\bFund(?: [IVX\d]+)?)$/i)))
+  return m[1]+', '+m[6]+'에 '+(m[2]?'최대 ':'')+m[3]+m[4]+(m[5].toLowerCase()==='million'?'mn':'bn')+' 출자 약정'
+ if((m=t.match(/^(.{2,60}) (?:announce(?:s)? (?:an )?agreement|agree(?:s)?) to sell (.{2,70}) to (.{2,45})$/i)))
+  return m[1].replace(' and ','·')+', '+m[2]+' 매각 합의…인수자는 '+m[3]
+ if((m=t.match(/^(.{2,60}) complete(?:s)? (?:the )?acquisition of (.{2,62})$/i)))return m[1]+', '+m[2]+' 인수 완료'
+ if((m=t.match(/^(.{2,60}) to sell (?:its|their) (?:entire )?stake in (.{2,68})$/i)))return m[1]+', '+m[2]+' 지분 매각 추진'
+ if((m=t.match(/^(.{2,60}) complete(?:s)? (€|£|\$)([\d.]+) million refinancing of (.{2,68})$/i)))return m[1]+', '+m[4]+' 리파이낸싱 완료…'+m[2]+m[3]+'mn 규모'
+ if((m=t.match(/^(.{2,75}) form (?:a )?partnership to pursue (.{2,68})$/i)))return m[1]+', '+m[2]+' 사업 추진을 위한 파트너십 체결'
+ if(lp==='AIMCo'&&(m=t.match(/^(Investment in|Agreement to Sell) (.{2,75})$/i)))return lp+', '+m[2]+(m[1].toLowerCase()==='investment in'?' 투자 발표':' 매각 합의')
+ if((m=t.match(/^(.{2,48}) invests in (large-scale )?(water treatment|solar energy|wind power|renewable energy) in (.{2,35})$/))){
+  const sector={'water treatment':'수처리','solar energy':'태양광','wind power':'풍력','renewable energy':'재생에너지'}[m[3]]
+  return m[1]+', '+place(m[4])+' '+(m[2]?'대규모 ':'')+sector+' 인프라에 투자'
+ }
+ if((m=t.match(/^(.{2,65}) makes its first bank investment in (.{2,54})$/i)))return m[1]+', 첫 은행 투자 대상으로 '+m[2]+' 선정'
+ if((m=t.match(/^(.{2,52}) invests in ([A-Z][\wÀ-ž &’'-]{1,55})$/))&&!/\b(?:the|in|to|and|of|with|for)\b/i.test(m[2]))return m[1]+', '+m[2]+' 투자 발표'
+ if(lp==='FMO'){
+  if((m=t.match(/^FMO partners with (.{2,48}) on USD ([\d.]+) million (Nature|Green|Social) Bond$/i)))
+   return 'FMO, '+m[1]+'와 $'+m[2]+'mn 규모 '+m[3]+' Bond 발행 협력'
+  if(/^FMO and .*\bIFC deepen partnership to mobilize private investment .* across Africa$/i.test(t))return 'FMO·IFC, 아프리카 민간투자 유치를 위한 협력 확대'
+  if((m=t.match(/^Monthly Transaction Overview – ([A-Za-z]+) (20\d\d)$/))){
+   const d=iso(m[1]+' 1, '+m[2]);if(d)return 'FMO, '+d.slice(0,4)+'년 '+Number(d.slice(5,7))+'월 투자·금융 거래 내역 공개'
+  }
+  if((m=t.match(/^FMO mobilizes long-term financing for (.{3,85}) wind project in (.{2,38})$/i)))return 'FMO, '+place(m[2])+' '+m[1]+' 풍력 프로젝트 장기 자금 조달'
+  if((m=t.match(/^FMO supports (.{2,58}) with USD ([\d.]+) million in financing for solar projects in (.{2,40})$/i)))return 'FMO, '+m[1]+'의 '+place(m[3])+' 태양광 프로젝트에 $'+m[2]+'mn 금융 지원'
+ }
+ if(lp==='EIB'){
+  if((m=t.match(/^EIB approves (up to )?€([\d.]+) million in green financing for (.{2,45}) to (?:accelerate|support) electrification\b/i)))
+   return 'EIB, '+m[3]+' 전력화 사업에 '+(m[1]?'최대 ':'')+'€'+m[2]+'mn 녹색금융 승인'
+  if((m=t.match(/^(?:EIB|European Investment Bank) provides €([\d.]+) million to finance (.{2,55})[’']s fibre-optic network expansion$/i)))return 'EIB, '+m[2]+'의 광통신망 확장에 €'+m[1]+'mn 금융 지원'
+  if((m=t.match(/^EIB and (.{2,48}) announce €([\d.]+) million in financing to expand 5G, cloud and data cent(?:er|re) infrastructure in (.{2,35})$/i)))return 'EIB·'+m[1]+', '+place(m[3])+' 5G·클라우드·데이터센터 인프라 확장에 €'+m[2]+'mn 금융 지원 발표'
+  if((m=t.match(/^EIB supports with c\. €([\d.]+) million construction of large-scale energy storage by .{2,80} utility ([A-Z\d]+)$/)))return 'EIB, '+m[2]+' 대규모 에너지저장시설 건설에 약 €'+m[1]+'mn 지원'
+ }
+}
+async function request(url){
+ const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000)})
+ if(!r.ok||!r.body||!/(?:html|xml)/i.test(r.headers.get('content-type')||''))throw Error('No newsroom')
+ const chunks=[];let n=0
+ for await(const b of r.body){if((n+=b.byteLength)>4e6)throw Error('Page too large');chunks.push(b)}
+ return Buffer.concat(chunks).toString('utf8')
+}
+async function collect(today,read=request){
+ const since=new Date(Date.parse(today)-34*86400000).toISOString().slice(0,10)
+ const results=await Promise.all(sources.map(async s=>{
+  const lp=s.lp,rows=new Map()
+  let ok=false
+  try{
+   const html=(await read(s.url)).replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+   for(const [dateRaw,raw,link] of cards(lp,html)){
+    if(!link||/[\s\\@?#%<>]/.test(link)||link.includes('..'))continue
+    let u;try{u=new URL(link,s.url)}catch{continue}
+    const title=clean(raw),date=iso(dateRaw)
+    if(u.origin!==new URL(s.url).origin||!s.path.test(u.pathname)||!date||date>today||title.length<8||title.length>260||/[\p{C}<>@□]|https?:|&[#\w]+;/iu.test(title))continue
+    ok=true
+    if(date<since)continue
+    const ko=describe(lp,title)
+    if(ko)rows.set(u.href,{lp,date,title,url:u.href,en:title,ko,kind:'news'})
+   }
+  }catch{}
+  return {check:{lp,ok,count:rows.size},items:[...rows.values()]}
+ }))
+ return {checks:results.map(r=>r.check),items:results.flatMap(r=>r.items).sort((a,b)=>b.date.localeCompare(a.date))}
+}
+
+return {sources,collect}
+})()
+
+
+// specialist
+const specialist=(()=>{
+// Specialist reports, not LP disclosures. Only the dated headline and the
+// publisher's public excerpt are used. The caller checks the linked article.
+const sources=[
+ ['Private Equity Wire','https://privateequitywire.com/feed/','wire'],
+ ['Hedgeweek','https://hedgeweek.com/feed/','wire'],
+ ['Alternatives Watch','https://www.alternativeswatch.com/investor-news/pensions/','aw'],
+ ['Pension Pulse','https://pensionpulse.blogspot.com/feeds/posts/default?alt=rss','pulse']
+].map(([lp,url,format])=>({lp,url,format}))
+const month='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
+function dateOf(str){
+ const m=/^(?:[A-Z][a-z]{2}, )?(\d\d?) ([A-Z][a-z]{2}) (20\d\d) \d\d:\d\d:\d\d (?:[+-]\d{4}|GMT)$/.exec(str)
+ if(!m)return ''
+ return m[3]+'-'+String(month.indexOf(m[2])+1).padStart(2,'0')+'-'+m[1].padStart(2,'0')
+}
+function text(s=''){
+ const ent={amp:'&',quot:'"',apos:"'",nbsp:' ',rsquo:'’',lsquo:'‘',ndash:'–',mdash:'—',euro:'€',pound:'£'}
+ return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]*>/g,' ').replace(/&(#\d+|[a-z]+);/gi,(all,k)=>{
+   if(k.startsWith('#')){const n=Number(k.slice(1));return n>0&&n<=0x10ffff?String.fromCodePoint(n):''}
+   return Object.hasOwn(ent,k)?ent[k]:all
+ }).replace(/\s+/gu,' ').trim()
+}
+function* parse(src,input){
+ if(src.format==='aw'){
+  for(const [,block] of input.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)){
+   const tag=/<h3[^>]*jeg_post_title[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/i.exec(block)
+   const lead=text(/<div class="jeg_post_excerpt">\s*<p>([\s\S]*?)<\/p>/i.exec(block)?.[1])
+   const date=/\/(20\d\d)\/(\d\d)\/(\d\d)\//.exec(tag?.[1])
+   if(!tag||!lead||!date)continue
+   const shown=text(/<div class="jeg_meta_date">([\s\S]*?)<\/div>/i.exec(block)?.[1])
+   const months='January February March April May June July August September October November December'.split(' ')
+   if(shown!==months[+date[2]-1]+' '+(+date[3])+', '+date[1])continue
+   yield {title:text(tag[2]),url:tag[1],date:date.slice(1).join('-'),lead}
+  }
+ }else for(const [,r] of input.matchAll(/<item>([\s\S]*?)<\/item>/gi)){
+  const title=text(/<title>([\s\S]*?)<\/title>/i.exec(r)?.[1])
+  const url=/<link>([^<]+)<\/link>/i.exec(r)?.[1]
+  const date=dateOf(text(/<pubDate>([^<]+)<\/pubDate>/i.exec(r)?.[1]))
+  const lead=src.format==='wire'?text(/<description>([\s\S]*?)<\/description>/i.exec(r)?.[1]).slice(0,780):''
+  yield {title,url,date,lead}
+ }
+}
+const members=/\b(?:pensions?|retirement|sovereign wealth fund|SWF|PIF|GIC|Temasek|QIA|ADIA|Mubadala|ADQ|CIC|GPIF|NPS|CalPERS|CalSTRS|NYSCRF|WSIB|SERS|PSERS|PSP|OMERS|AIMCo|OTPP|CPP Investments|La Caisse|CDPQ|HOOPP|APG|PGGM|NBIM|AustralianSuper|Future Fund|NZ Super|KIC|Danantara|LPs|institutional investors|Teachers['’] Credit Union)\b/i
+const money=s=>s.replace(/million$|m$/i,'mn').replace(/billion$/i,'bn').replace(/\s+/g,'')
+const sectors=[
+ [/\b(?:private credit|private debt)\b/i,'사모대출'],[/\b(?:private equity|PE)\b/i,'PE'],[/\bventure (?:capital|program)|\bVC\b/i,'VC'],
+ [/\b(?:real estate|RE)\b/i,'부동산'],[/\binfrastructure\b/i,'인프라'],[/\bhedge funds?\b/i,'헤지펀드'],
+ [/\bbuyout\b/i,'바이아웃'],[/\bgrowth\b/i,'그로스'],[/\bgold\b/i,'금'],[/\benergy\b/i,'에너지']
+]
+function allocation(s){
+ const tags=sectors.filter(([re])=>re.test(s)).map(([,label])=>label)
+ if(!tags.includes('사모대출')&&/\bcredit\b/i.test(s))tags.push('크레딧')
+ return tags.join('·')||(/\b(?:alts|alternatives|private markets)\b/i.test(s)?'대체투자':'')
+}
+function watch(s,lead){
+ if(/\b(?:could|may|might|weighs|denies|alleged|proposed|expected|reportedly|considers|rejected|cancelled)\b|\?/i.test(s+' '+lead))return
+ // Do not report a board approval ceiling as a completed investment.
+ let m=/^([A-Za-z .’'-]{2,46}) (?:commits|adds|allocates|approves|backs) (?:nearly |up to |about |over )?(\$[\d,.]+(?:bn|m))\b/i.exec(s)
+ if(m){
+  const v=/\b(approved|closed on|committed|allocated|made investments totaling) (up to |nearly |about |over )?(\$[\d,.]+ (?:million|billion))\b/i.exec(lead)
+  const targets=allocation(lead.split('...')[0])
+  if(!v||!targets||money(v[3])!==money(m[2]))return
+  const amount=({ 'up to ':'최대 ','nearly ':'약 ','about ':'약 ' }[v[2]]||'')+money(v[3])+(v[2]==='over '?' 초과':'')
+  const stage=v[1]==='approved'?'투자 승인':v[1]==='made investments totaling'?'투자':v[1]==='allocated'?'배분':'출자 약정'
+  const period=lead.match(/\bQ([1-4])\b/)?.[1]
+  const who=m[1]==='Minnesota'&&/Minnesota[’']s SBI/.test(lead)?'미네소타주 SBI':m[1]
+  return who+', '+(period?period+'분기 ':'')+targets+' 등 '+amount+' '+stage
+ }
+ if((m=/^(.{2,35}) backs ([\w .,&-]{2,60}) infrastructure funds$/i.exec(s))&&/approved .{0,45}for infrastructure/i.test(lead))return m[1]+', '+m[2].replace(/, | and /g,'·')+' 인프라 펀드 출자 승인'
+ if((m=/^(.{2,40}) (?:seeking|seeks) (private credit|real estate|private equity|infrastructure) manager$/i.exec(s))&&lead.toLowerCase().includes(m[2].toLowerCase()))return m[1]+', '+allocation(m[2])+' 운용사 선정 추진'
+ if((m=/^([A-Z]{3,10}) adds credit mandate$/i.exec(s))&&/private credit/i.test(lead)&&/special situations fund/i.test(lead))return m[1]+', 스페셜시추에이션 펀드에 투자'
+}
+function describe(t,lead){
+ if(!members.test(t)||/\b(?:rumou?rs?|may|might|could|denies|suit|alleged|reportedly|cancelled|former|will not|did not|seeks to|in talks|weighs|considers|withdraws|sources say|unlikely|rejects|failed|either|excludes)\b|\?/i.test(t))return
+ let m
+ const lp='(GIC|ADIA|PIF|QIA|ADQ|Mubadala|Temasek|OIA|KIA|Danantara|KIC|CIC|GPIF|NPS|PSP Investments|La Caisse|CDPQ|OMERS|BCI|AIMCo|OTPP|CPP Investments|CPPIB|HOOPP|APG|PGGM|ABP|NBIM|AustralianSuper|CalPERS|CalSTRS|NYSCRF|WSIB|PSERS|IMRF|Ohio SERS|Railpen|Aware Super|NZ Super Fund)'
+ const amount='((?:A|US|C|S)?[$£€][\\d,]+(?:\\.\\d+)?\\s*(?:bn|mn|m|billion|million))'
+ const theme='(real estate|private credit|private debt|private equity|infrastructure|hedge funds?|venture capital|alternatives|buyout|private markets|secondaries)'
+ const company='([A-Z][a-zA-Z0-9&. ’\\x27-]{1,50})'
+ const match=s=>new RegExp('^'+lp+' '+s+'$','i').exec(t)
+ const sector=s=>/^secondaries$/i.test(s)?'세컨더리':allocation(s)
+ if((m=match('(commits|allocates|invests|approves|targets|plans) (up to |nearly |about |over )?'+amount+' (?:to|in|for) '+theme+'(?: funds?| strategies| investments?)?'))){
+   const what={commits:'출자 약정',allocates:'자금 배분',invests:'투자',approves:'투자 승인',targets:'투자 목표 설정',plans:'투자 계획 발표'}[m[2].toLowerCase()]
+   const size=({'up to ':'최대 ','nearly ':'약 ','about ':'약 '}[m[3]?.toLowerCase()]||'')+money(m[4])+(m[3]?.toLowerCase()==='over '?' 초과':'')
+   return m[1]+', '+sector(m[5])+'에 '+size+' '+what
+ }
+ if((m=match('(raises|increases|cuts|reduces) (?:its )?'+theme+' (?:target )?allocation (?:from (\\d{1,2}(?:\\.\\d+)?%) )?to (\\d{1,2}(?:\\.\\d+)?%)'))){
+   return m[1]+', '+sector(m[3])+' '+(/target allocation/i.test(t)?'목표 ':'')+'비중을 '+(m[4]?m[4]+'에서 ':'')+m[5]+'로 '+(/cuts|reduces/i.test(m[2])?'축소':'확대')
+ }
+ if((m=match('(buys|acquires|agrees to acquire|sells|agrees to sell) (?:a )?(minority|majority|\\d{1,2}(?:\\.\\d+)?%) stake in '+company))&& !/\b(to|for|from|in|with|after|at|and|as|by|funds|worth|alongside)\b/i.test(m[4])){
+   return m[1]+', '+m[4]+' '+(/minority/i.test(m[3])?'소수지분':/majority/i.test(m[3])?'과반 지분':'지분 '+m[3])+' '+(/sell/i.test(m[2])?'매각':'인수')+(/^agrees/i.test(m[2])?' 합의':'')
+ }
+ if((m=match('(?:and|&) '+lp+' (?:launch|form|establish) (?:a )?(?:'+amount+' )?'+theme+' (?:JV|joint venture|co-investment platform)'))){
+   return m[1]+'·'+m[2]+', '+(m[3]?money(m[3])+' 규모 ':'')+sector(m[4])+' '+(/co-investment/i.test(t)?'공동투자 플랫폼':'합작법인')+' 출범'
+ }
+ if((m=/^(.{2,40}) leads ([$£€][\d.,]+(?:m|bn)) ([\w .&-]+) continuation (?:vehicle|fund)\b/i.exec(t)))return m[1]+', '+money(m[2])+' 규모 '+m[3]+' 컨티뉴에이션 펀드 투자 주도'
+ if((m=/^(.{2,48}) (targets|plans) ([$£€][\d.,]+(?:m|bn)) (alternatives|private credit|infrastructure|private equity|real estate) allocation$/i.exec(t))){
+  const who=/^South Korean pension fund$/i.test(m[1])&&/Government Employees Pension Service \(GEPS\)/.test(lead)?'공무원연금':m[1]
+  return who+', '+allocation(m[4])+'에 '+money(m[3])+' 배분 추진'
+ }
+ if((m=/^(.{2,42}) (pauses|halts|resumes) (US |European )?private markets allocations$/i.exec(t))){
+  const who=/^China[’']s sovereign wealth fund$/i.test(m[1])?'중국 국부펀드':m[1]
+  return who+', '+(m[3]==='US '?'미국 ':m[3]?'유럽 ':'')+'사모시장 신규 투자 '+(m[2]==='resumes'?'재개':m[2]==='pauses'?'잠정 중단':'중단')
+ }
+ if((m=/^(.{2,32}) nears deal to combine ([\w .-]+) and ([\w .-]+)$/i.exec(t)))return m[1]+', '+m[2]+'·'+m[3]+' 통합 협상 막바지'
+ if((m=/^(.{2,25}) sovereign wealth fund founder calls for reduced US investment exposure$/i.exec(t)))return (m[1]==='Norway'?'노르웨이':m[1])+' 국부펀드 설립 주역, 미국 투자 비중 축소 제안'
+ if((m=/^(.{2,45}) pension fund signals caution over asset allocation changes$/i.exec(t)))return (/Government Pension Investment Fund \(GPIF\)/.test(lead)?'일본 GPIF':m[1]+' 연기금')+', 자산배분 변경에 신중한 입장'
+ if((m=/^(.{2,38}) (?:allocates|commits) ([$£€][\d.,]+(?:m|bn)) (?:to|across) ([\w .,/-]+)$/i.exec(t))){
+  const who=lead.match(/\((KCERA|VRS|IMRF|NYSCRF|WSIB|PSERS|CalPERS|CalSTRS)\)/)?.[1]||m[1]
+  const target=/long\/short equity hedge fund and a real estate secondaries strategy/i.test(lead)?'주식 롱숏 헤지펀드·부동산 세컨더리':allocation(m[3].split(',')[0])
+  if(!target||!lead.includes(m[2])||/up to|could|proposed/i.test(lead))return
+  const scope=lead.includes('more than '+m[2])?' 초과':''
+  return who+', '+target+' 등 '+money(m[2])+scope+' 배분'
+ }
+ if((m=/^(.{2,35}) secures (?:first )?domestic equity hedge fund mandate from Korean Teachers['’] Credit Union$/i.exec(t)))return '한국교직원공제회, 국내 주식 헤지펀드 운용사로 '+m[1]+' 선정'
+ if((m=/^US pension hedge fund hiring closes in on (20\d\d) total$/i.exec(t)))return '미국 연기금 헤지펀드 위탁 규모, '+m[1]+'년 연간 수준에 근접'
+ if((m=/^(.{2,32}) Taps ([\w .-]{2,40}) for Data Centers, Rejigs its Infrastructure Portfolio$/i.exec(t)))return m[1]+', '+m[2]+' 통한 데이터센터 투자로 인프라 포트폴리오 조정'
+ if((m=/^(.{2,30}) Partners With ([\w .-]{2,35}), Taking a Stake in ([\w '’.-]{2,45})$/i.exec(t)))return m[1]+'·'+m[2]+', '+m[3].replace(/^Germany['’]s /,'독일 ')+' 지분 투자'
+ if((m=/^(.{2,38}) (?:Sells [\w .-]{2,35}, Enters|Launches|Forms) a ([$£€][\d.,]+ (?:billion|million)) (UK |US )?(logistics|residential|infrastructure) JV With ([\w .-]+)$/i.exec(t)))return m[1]+'·'+m[5]+', '+money(m[2])+' 규모 '+(m[3]==='UK '?'영국 ':m[3]?'미국 ':'')+({logistics:'물류',residential:'주거',infrastructure:'인프라'})[m[4].toLowerCase()]+' JV 설립'
+}
+async function request(url){
+ const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(13000),headers:{Accept:'application/rss+xml,application/xml,text/xml,text/html'}})
+ if(!r.ok||!r.body||!/(?:html|xml)/i.test(r.headers.get('content-type')||''))throw Error('Source unavailable')
+ const chunks=[];let size=0
+ for await(const part of r.body){size+=part.byteLength;if(size>3500000)throw Error('Oversize');chunks.push(part)}
+ return Buffer.concat(chunks).toString('utf8')
+}
+async function collect(today,read=request){
+ const since=new Date(Date.parse(today)-34*86400000).toISOString().slice(0,10)
+ const all=await Promise.all(sources.map(async src=>{
+  const results=new Map()
+  let ok=false
+  try{
+   const origin=new URL(src.url).origin
+   const route=src.format==='aw'?/^\/20\d\d\/\d\d\/\d\d\/[a-z0-9-]+\/$/:src.format==='pulse'?/^\/20\d\d\/\d\d\/[a-z0-9-]+\.html$/:/^\/news\/[a-z0-9-]+\/?$/
+   for(const {title,date,url,lead} of parse(src,await read(src.url))){
+    if(!url?.startsWith(origin+'/')||!route.test(url.slice(origin.length))||!date||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today)continue
+    if(title.length<10||title.length>220||/https?:|www\.|[<>@□\p{C}]|&\w+;|^\W/iu.test(title))continue
+    ok=true
+    if(date<since)continue
+    const ko=src.format==='aw'?watch(title,lead):describe(title,lead)
+    if(!ko)continue
+    const kind=/^US pension hedge fund hiring/i.test(title)?'market':/\b(?:JV|joint venture|co-investment platform|Partners With .+Taking a Stake)\b/i.test(title)?'coinvest':'news'
+    results.set(url,{lp:src.lp,url,date,title,en:title,ko:ko+(src.format==='aw'?' (공개 요약)':' (보도)'),kind})
+   }
+  }catch{/* A missing source must not break the others or redate stale items. */}
+  return {items:[...results.values()],check:{lp:src.lp,ok,count:results.size}}
+ }))
+ return {items:all.flatMap(s=>s.items).sort((a,b)=>b.date.localeCompare(a.date)),checks:all.map(s=>s.check)}
+}
+
+return {sources,collect}
+})()
+
+
+// reviewed
+const reviewed=(()=>{
+// Editorial additions use the publication date, never the import date.
+const rows=[
+ {date:'2026-12-28',lp:'MENA LP',area:'중동·북아프리카',source:'EnterpriseAM',kind:'market',
+  en:'Government-Backed LPs Account for Nearly 62% of MENA VC Fund Commitments by Count',
+  ko:'중동·북아프리카 LP 65곳의 역내 VC 펀드 출자 182건 중 정부계 투자자가 약 62% 차지…2022년~2026년 9월 건수 기준',
+  url:'https://enterpriseam.com/uae/2026/12/28/mena-vc-funds-still-lean-on-the-state-as-private-investors-hold-back/'},
+ {date:'2026-12-28',lp:'KWAP',area:'말레이시아',source:'The Edge Malaysia',kind:'coinvest',
+  en:'Malaysia’s KWAP Pairs Closer Portfolio Monitoring With Co-Investment Partners',
+  ko:'말레이시아 공무원연금 KWAP, eFishery 사태 이후 사후관리 강화…전문 운용사·전략적 파트너와 공동투자하는 방식에 주목',
+  url:'https://theedgemalaysia.com/node/830877'},
+ {date:'2026-12-29',lp:'Temasek',area:'싱가포르',source:'Bloomberg · The Edge Singapore',kind:'news',
+  en:'China Property Exposure Weighs on Temasek-Backed CapitaLand Investment',
+  ko:'테마섹이 지배주주인 캐피탈랜드 인베스트먼트, 중국 부동산 투자 부진으로 수익성 악화',
+  url:'https://www.theedgesingapore.com/news/property/capitalands-bid-be-blackstone-asia-falters'},
+ {date:'2026-12-28',lp:'Danantara',area:'인도네시아',source:'Liputan6',kind:'news',
+  en:'Danantara Asset Management Provides IDR 1tn Guarantee Support to Adhi Karya',
+  ko:'인도네시아 Danantara 자산운용, 국영 건설사 Adhi Karya와 1조 루피아 규모 보증 지원 계약…12월 22일 체결',
+  url:'https://www.liputan6.com/bisnis/read/8360890/adhi-karya-raih-fasilitas-pendanaan-rp-1-triliun-dari-danantara'},
+ {date:'2026-12-28',lp:'EPF',area:'말레이시아',source:'RHB Bank · i3investor',kind:'news',
+  en:'Malaysia’s EPF Raises Its Direct Stake in RHB Bank to 34.577%',
+  ko:'말레이시아 근로자공제기금 EPF, 12월 22일 RHB Bank 보통주 285만 2,600주 추가 매수…28일 공시 기준 직접 보유 지분 34.577%',
+  url:'https://klse.i3investor.com/web/announcement/detail/2130628'},
+ {date:'2026-12-28',lp:'NPS',area:'한국',source:'재정경제부',kind:'news',
+  en:'Korea Extends $65bn FX Swap Facility With National Pension Service Through 2027',
+  ko:'외환당국과 국민연금, $65bn 한도의 외환스왑 계약을 2027년 말까지 연장하기로 합의',
+  url:'https://m.korea.kr/briefing/pressReleaseView.do?newsId=156795616'}
+]
+
+return {rows}
+})()
+
+
 // summary
 const summary=(()=>{
 // Rules for dated public announcements. The caller verifies the publisher,
@@ -499,6 +934,9 @@ const names = new Map(Object.entries({
   NYSCRF:['New York State Common Retirement Fund'],
   EIF:['European Investment Fund'], ADB:['Asian Development Bank'],
   APG:[], ABP:[], KIA:['Kuwait Investment Authority'], OIA:['Oman Investment Authority'],
+  'Aware Super':[], ISIF:['Ireland Strategic Investment Fund'], Railpen:[],
+  OMERS:['OMERS Infrastructure'], BCI:['British Columbia Investment Management Corporation'],
+  AIMCo:['Alberta Investment Management Corporation'], Norfund:[], EIB:['European Investment Bank'], FMO:[],
   'La Caisse':['CDPQ'], 'PA SERS':[], 'British Business Bank':[], 'AustralianSuper':[],
   'PSP Investments':['PSP'], 'NZ Super Fund':['New Zealand Super Fund'],
   TAI:['Thinking Ahead Institute'], IFSWF:['International Forum of Sovereign Wealth Funds'],
@@ -868,7 +1306,7 @@ function compose(rows,date,url){
  return ['<b>글로벌 LP 브리핑</b>  '+e(date),...pieces,'<a href="'+e(url)+'">LP별 분기 동향 보기</a>'].join('\n\n')
 }
 
-return {makeBrief}
+return {makeBrief,selectThree}
 })()
 
 
@@ -992,8 +1430,118 @@ function prepare(input,issued=kstDate(),history=[]){
   return result
 }
 
-return {prepare,dashboard,kstDate,issueTitle}
+return {prepare,dashboard,kstDate,issueTitle,validateItem,escape,md}
 })()
+
+// KST calendar dates. A weekly issue covers seven completed calendar days,
+// even when a delayed job has to pick it up on the next run.
+const weeklyDay=1, activated='2026-12-30'
+function weekEnding(today){
+ return shift(today,-1-(new Date(today).getUTCDay()-weeklyDay+7)%7)
+}
+function pendingWeek(today,ledger){
+ const end=weekEnding(today)
+ return shift(end,1)>=activated&&!ledger.some(r=>r.weekEnding===end)?end:null
+}
+function eventKeys(x){
+ const text=x.en.toLowerCase()
+ const names=['primavera','fiera capital','tractian','digital realty','harrison street','greystar','databricks','aikido security','investa','cary group','canaccord genuity','adhi karya','efishery','capitaland investment']
+ const key=names.find(s=>text.includes(s))
+ const omit=new Set('with from will fund funds equity billion million capital pension investment investments private announces investors assets partnership asset management venture finance joint global stake deal plans canada infrastructure group portfolio real estate'.split(' '))
+ const terms=[...new Set(text.match(/[a-z0-9]{4,}/g)||[])].filter(s=>!omit.has(s)).sort()
+ return [...(key?[hash('subject '+key)]:[]),...(terms.length>=3?[hash('terms '+terms.join(' '))]:[])]
+}
+const sectionLabels={market:'시장 동향',coinvest:'LP 공동투자',news:'주요 LP 소식'}
+const supporting=new Set(['EIB','FMO','Norfund'])
+const media=new Set(specialist.sources.map(x=>x.lp))
+function weeklySection(r,from){
+ if(r.caseStudy)return '공동투자 사례 복기'
+ const old=r.date<from
+ return supporting.has(r.lp)?(old?'이전 개발금융 동향':'개발금융 동향'):old?'이전 발표 중 추가 선별':sectionLabels[r.kind]
+}
+function renderWeek(q){
+ const {today,weekEnding:end,items}=q,start=shift(end,-6)
+ assert.equal(weekEnding(today),end)
+ assert(items.length&&items.length<=14)
+ assert.equal(unique(items).length,items.length)
+ const title=digest.issueTitle(today),link='글로벌 LP 투자 동향 대시보드 바로가기 ↗'
+ const main=items.filter(x=>x.date>=start&&!x.caseStudy)
+ const period=start+' ~ '+end+' 발표·보도 기준'
+ const extra=items.length-main.length
+ const line=period+(main.length?' · 주간 '+main.length+'건':'')+(extra?' · 별도 참고 '+extra+'건':'')
+ const plain=[title,'📊 '+link+'\n'+digest.dashboard,line]
+ const html=['<b>'+title+'</b>','📊 <a href="'+digest.dashboard+'"><b>'+link+'</b></a>',line]
+ let previous=''
+ for(const r of items){
+  assert(r.date<=end&&(r.caseStudy||r.date>=shift(end,-27)))
+  const {en,ko,url}=digest.validateItem(article(r),r.date)
+  const label=weeklySection(r,start)
+  if(previous!==label){plain.push(label);html.push('<b>'+label+'</b>');previous=label}
+  const date=r.date<start?r.date.replaceAll('-','.') :digest.md(r.date)
+  const lines=['□ '+en,ko+' ('+date+')',url]
+  plain.push(lines.join('\n'))
+  html.push(lines.map(digest.escape).join('<br>'))
+ }
+ const result={plain:plain.join('\n\n'),html:html.join('<br><br>')}
+ assert(result.plain.length<=3900)
+ return result
+}
+function weeklySelection(d,today,end,ledger){
+ const start=shift(end,-6)
+ // Daily trials and weekly recaps have different purposes. The complete
+ // week is eligible, including stories already seen in the daily trial.
+ const past=ledger.filter(x=>x.weekEnding&&x.weekEnding<end).flatMap(x=>x.keys)
+ if(d.previousBrief)past.push(...d.previousBrief.flatMap(identity))
+ if(d.weekly.to<start)past.push(...d.weekly.items.flatMap(identity))
+ const candidates=d.pulseArchive.filter(r=>r.date<=end&&r.date>=shift(end,-27))
+ const primary=r=>Number(supporting.has(r.lp))
+ const order=(a,b)=>primary(a)-primary(b)||priority(a,b)
+ const latest=unique(candidates.filter(r=>r.date>=start).sort(order),past)
+ const previous=unique(candidates.filter(r=>r.date<start)
+    .sort((a,b)=>primary(a)-primary(b)||b.date.localeCompare(a.date)||priority(a,b)),
+    [...past,...latest.flatMap(identity),...ledger.flatMap(x=>x.keys)])
+ const items=[]
+ function take(r){
+  if(items.length>=14)return
+  try{renderWeek({today,weekEnding:end,items:[...items,r]});items.push(r)}catch{}
+ }
+ for(const r of latest)take(r)
+ for(const r of previous){if(items.length>=10)break;take(r)}
+ // If every feed fails or all eligible releases are exhausted, put a
+ // dated, cited co-investment case in the issue, never new-date old news.
+ if(!items.length){
+  const cases=d.joint.filter(x=>x.basis==='발표일'&&x.date<start&&x.urls.length&&/^[a-z0-9 .-]+$/i.test(x.name))
+    .map(x=>({lp:x.participants.join(' · '),source:'투자 발표',area:'공동투자',caseStudy:true,
+      en:x.participants.join(' and ')+' | '+x.name,ko:x.partners+' — '+x.summary,
+      kind:'coinvest',date:x.date,url:x.urls[0]}))
+  const offset=Math.abs(Math.floor(Date.parse(end)/(7*day)))%Math.max(cases.length,1)
+  const cycle=cases.slice(offset).concat(cases.slice(0,offset))
+  for(const r of [...unique(cycle,past),...cycle]){if(items.length)break;take(r)}
+ }
+ assert(items.length,'No verified case for weekly edition')
+ return items
+}
+function weeklyView(d,today,ledger){
+ const end=weekEnding(today),start=shift(end,-6)
+ if(d.weekly.to===end&&d.weekly.edition&&ledger.some(x=>x.weekEnding===end))return d.weekly.edition
+ if(shift(end,1)<activated||d.weekly.to>end)return null
+ const edition=weeklySelection(d,today,end,ledger)
+ const rendered=renderWeek({today,weekEnding:end,items:edition})
+ const items=edition.map(r=>({...r,title:r.en,note:r.ko,area:r.area||d.institutions[r.lp]?.[0]||'글로벌',
+   source:r.source||r.lp,group:weeklySection(r,start)}))
+ const n=items.filter(r=>r.date>=start).length
+ const intro=(n?'해당 주의 발표·보도 '+n+'건을 선별했습니다. ':'')+
+  (n<items.length?'이전 자료는 원래 날짜와 함께 참고로 구분했습니다.':'원문에서 발표일과 투자 단계를 확인할 수 있습니다.')
+ const message=[digest.issueTitle(today),...rendered.plain.split('\n\n').slice(2)].join('\n\n')
+ if(!d.weekly.edition)d.previousBrief=d.weekly.items.map(article)
+ if(d.previousBrief)d.previousBrief=d.previousBrief.filter(x=>x.date>=shift(end,-27))
+ d.weekly={from:start,to:end,issued:today,headline:items[0].ko,intro,items,groups:[...new Set(items.map(x=>x.group))],message,edition}
+ return edition
+}
+function composeIssue(q){
+ if(q.weekEnding)return renderWeek(q)
+ return digest.prepare({items:q.items},q.today)
+}
 
 const day=86400000, shift=(d,k)=>new Date(Date.parse(d)+day*k).toISOString().slice(0,10)
 const read=f=>fs.readFileSync(f,'utf8')
@@ -1008,7 +1556,8 @@ const orgs={
  'TAI':['글로벌','연구기관','Thinking Ahead Institute'],
  'IFSWF':['글로벌','국제기구','국제국부펀드포럼']
 }
-const origins=new Map([...press.sources,...lists.sources,{lp:'EIF',url:'https://www.eif.org/'}].map(s=>[s.lp,new URL(s.url).origin]))
+const newSources=[...larger.sources,...partners.sources,...specialist.sources]
+const origins=new Map([...press.sources,...lists.sources,...newSources,{lp:'EIF',url:'https://www.eif.org/'}].map(s=>[s.lp,new URL(s.url).origin]))
 const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
 function good(x,today){
  try{
@@ -1030,7 +1579,7 @@ async function evidence(row){
  return body.slice(0,45000)
 }
 function identity(x){
- return [hash(x.url.split(/[?#]/)[0].replace(/\/$/,'').toLowerCase()),hash(fold(x.en)),hash(fold(x.ko))]
+ return [hash(x.url.split('#')[0].replace(/\/$/,'').toLowerCase()),hash(fold(x.en)),hash(fold(x.ko)),...eventKeys(x)]
 }
 const article=({date,en,ko,url,kind})=>({date,en,ko,url,kind})
 function single(x,today){
@@ -1053,46 +1602,38 @@ function priority(a,b){
  return order[a.kind]-order[b.kind]||b.date.localeCompare(a.date)||a.url.localeCompare(b.url)
 }
 const history=()=>fs.existsSync('ledger.json')?JSON.parse(read('ledger.json')):[]
-function weeklyView(d,today){
- d.weekly.message=d.weekly.message.replace(/^[^\r\n]+/,digest.issueTitle(d.weekly.issued))
- const end=shift(today,-(new Date(today).getUTCDay()||7)),start=shift(end,-6)
- if(d.weekly.to>=end)return
- const group={market:'글로벌 LP 동향',coinvest:'LP 공동투자',news:'주요 LP 소식'}
- const items=unique(d.pulseArchive.filter(x=>x.date>=start&&x.date<=end).sort(priority)).slice(0,14)
-  .map(x=>({...x,title:x.en,note:x.ko,area:d.institutions[x.lp][0],source:x.lp,group:group[x.kind]}))
- if(!items.length)return
- const md=s=>s.slice(5).replace('-','/')
- const message=[digest.issueTitle(today)+'\n'+md(start)+'–'+md(end)+' 발표·보도 기준 · 주요 소식 '+items.length+'건',...items.map(r=>['□ '+r.en,r.ko,r.url].join('\n'))].join('\n\n')
- d.weekly={from:start,to:end,issued:today,headline:items[0].ko,intro:'공식 발표 '+items.length+'건을 선별했습니다. 투자 단계와 금액은 각 발표의 원문에서 확인할 수 있습니다.',items,groups:[...new Set(items.map(x=>x.group))],message}
-}
 async function refresh(){
  const today=dateNow(),page=read('index.html'),d=JSON.parse(page.match(dataRx)[2])
  assert(d.today<=today)
  const prev=d.news
- const [core,more,fund]=await Promise.all([press.update(prev,undefined,today),lists.extra(today),funds.collectFunds()])
- const now=new Date().toISOString()
+ const [core,more,fund,...additional]=await Promise.all([press.update(prev,undefined,today),lists.extra(today),funds.collectFunds(),
+   ...[larger,partners,specialist].map(src=>src.collect(today).catch(()=>({items:[],checks:src.sources.map(s=>({lp:s.lp,ok:false,count:0}))})))])
+ const now=new Date(Date.now()).toISOString()
+ const additionalByUrl=new Map(additional.flatMap(x=>x.items).map(r=>[r.url,r]))
  const map=new Map(prev.items.filter(r=>good(r,today)&&r.date>=shift(today,-400)).map(r=>[r.url,r]))
- for(const r of [...core.items,...more.items]){
+ for(const r of [...core.items,...more.items,...additionalByUrl.values()]){
   if(!good(r,today)||r.date<shift(today,-400))continue
   map.set(r.url,{lp:r.lp,title:r.title,url:r.url,date:r.date,firstSeen:map.get(r.url)?.firstSeen||now})
  }
  for(const s of lists.sources)if(orgs[s.lp])d.institutions[s.lp]=[...orgs[s.lp],s.url]
+ for(const s of newSources)d.institutions[s.lp]=[...(s.meta||['글로벌','전문 매체',s.lp]),s.url.split('?')[0]]
  const items=[...map.values()].sort((a,b)=>b.date.localeCompare(a.date))
- const checks=core.checks.concat(more.checks.map(c=>({...c,checked:now,lastSuccess:c.ok?now:prev.checks.find(p=>p.lp===c.lp)?.lastSuccess||null})))
+ const checks=core.checks.concat([more,...additional].flatMap(group=>group.checks).map(c=>({...c,media:media.has(c.lp),checked:now,lastSuccess:c.ok?now:prev.checks.find(p=>p.lp===c.lp)?.lastSuccess||null})))
  const ok=checks.filter(s=>s.ok)
  console.log('Source lists',ok.length,'of',checks.length,'EIF',fund.ok,'unavailable:',checks.filter(c=>!c.ok).map(c=>c.lp).join(', '))
- assert(ok.length||fund.ok,'No public feeds available')
+ if(!ok.length&&!fund.ok)console.log('Source outage: using only dated material already verified')
  d.news={items,checks}
  d.today=today
  for(const r of fund.ok?fund.rows:[]){
   if(r.lp==='EIF'&&r.date<=today&&r.amount>0&&r.currency==='EUR'&&!d.rows.some(x=>x.url===r.url||x.lp===r.lp&&x.name===r.name&&x.date===r.date))d.rows.push(r)
  }
  d.fundStatus={lp:'EIF',checked:fund.checked,ok:fund.ok,count:fund.count,lastSuccess:fund.ok?fund.checked:d.fundStatus?.lastSuccess||null}
- // Only new, dated releases on the publisher's own site enter the automated digest.
- const pool=items.filter(r=>r.date>=shift(today,-13)&&r.date>'2026-12-27'&&ok.some(s=>s.lp===r.lp)).slice(0,90)
- const archive=new Map((d.pulseArchive||[]).filter(x=>x.date>=shift(today,-21)).map(x=>[x.url,x]))
+ // Collect beyond the latest week. Previously verified items retain their original dates.
+ const pool=items.filter(r=>r.date>=shift(today,-34)&&ok.some(s=>s.lp===r.lp)).slice(0,160)
+ const archive=new Map((d.pulseArchive||[]).filter(x=>x.date>=shift(today,-35)&&x.date<=today&&single(x,x.date)).map(x=>[x.url,x]))
+ for(const r of reviewed.rows)if(r.date<=today&&r.date>=shift(today,-35)&&single(r,r.date))archive.set(r.url,r)
  for(const r of fund.ok?fund.rows:[]){
-  if(r.date<shift(today,-13)||r.date<='2026-12-27'||r.date>today||!r.auto||r.lp!=='EIF'||r.currency!=='EUR'||!(r.amount>0))continue
+  if(r.date<shift(today,-34)||r.date>today||!r.auto||r.lp!=='EIF'||r.currency!=='EUR'||!(r.amount>0))continue
   const x={lp:r.lp,url:r.url,date:r.date,kind:'news',en:'EIF Commits €'+r.amount+' Million to '+r.name,ko:'EIF, '+r.name+'에 €'+r.amount+'mn 출자 약정'}
   if(single(x,x.date))archive.set(x.url,x)
  }
@@ -1100,34 +1641,56 @@ async function refresh(){
   if(archive.has(r.url))return
   const body=await evidence(r).catch(()=>'')
   if(!body)return
-  const info=summary.describe(r,body)
+  const prevetted=additionalByUrl.get(r.url)
+  const info=prevetted?.ko?article(prevetted):summary.describe(r,body)
   if(!info)return
   const x={lp:r.lp,url:r.url,date:r.date,...info}
   if(single(x,x.date))archive.set(x.url,x)
  }))
  d.pulseArchive=[...archive.values()].sort(priority)
- d.newsPulse=unique(d.pulseArchive.filter(r=>r.date>=shift(today,-6)))
+ d.newsPulse=unique(d.pulseArchive.filter(r=>r.date>=shift(today,-6)&&r.date>='2026-12-28'&&!supporting.has(r.lp)))
  d.pending=deals.classify(d.news,d.rows)
  const focus=Object.values(d.coverage).flat()
  Object.assign(d,brief.makeBrief(d.news,d.rows,focus,today))
+ for(const r of reviewed.rows){
+  if(r.date>today||r.date<shift(today,-35))continue
+  d.institutions[r.source]=[r.area,'원문 출처',r.source,r.url]
+  if(!d.news.items.some(x=>x.url===r.url))d.news.items.push({lp:r.source,url:r.url,date:r.date,title:r.en,firstSeen:now})
+ }
+ d.news.items.sort((a,b)=>b.date.localeCompare(a.date))
  for(const x of d.newsPulse){
   if(d.alertItems.some(a=>a.url===x.url))continue
   d.alertItems.push({lp:x.lp,date:x.date,url:x.url,subject:x.en,summary:x.ko,verified:false})
  }
+ d.highlights=brief.selectThree([...d.newsPulse.map(x=>({lp:x.lp,date:x.date,url:x.url,subject:x.en,summary:x.ko,verified:!!x.source})),...d.highlights])
  d.common=market.commonDeals(d,today)
  d.joint=market.jointCases(d)
  d.reports=market.reportCards(d.reports,today)
- weeklyView(d,today)
- const ledger=history().filter(x=>x.date>=shift(today,-31))
+ d.weekly.message=d.weekly.message.replace(/^[^\r\n]+/,digest.issueTitle(d.weekly.issued))
+ const ledger=history().filter(x=>x.date>=shift(today,-62))
+ const week=pendingWeek(today,ledger)
+ const edition=weeklyView(d,today,ledger)
  const recent=ledger.flatMap(x=>x.keys)
- const selection=ledger.some(x=>x.date===today)?[]:chosen(d.newsPulse,today,recent)
+ const selection=ledger.some(x=>x.date===today)?[]:week?edition:chosen(d.newsPulse,today,recent)
  const next=page.replace(dataRx,(_,tag)=>tag+safeJson(d)+'</script>')
+   .replace('공식 발표 목록과 발행기관의 배포 자료를 확인합니다.','기관의 공식 자료와 투자 전문 매체의 공개 보도를 확인합니다. 보도는 보도일을 기준으로 하며 거래 통계에는 합산하지 않습니다.')
+   .replace("c.lp==='EIF'?'약정 추출':'공시 목록'","c.lp==='EIF'?'약정 추출':c.media?'보도 목록':'공시 목록'")
+   .replace('>공시 목록</button>','>공시·보도</button>')
+   .replace("news:'기관 공시 목록'","news:'기관 공시·보도 목록'")
+   .replace('주요 공시 브리핑','주요 공시·보도 브리핑')
+   .replace('최근 14일 공시 중','최근 14일 공시·보도 중')
+   .replace('공시 목록 기간','공시·보도 기간')
+   .replaceAll('공시 제목','공시·보도 제목')
+   .replace('전체 공시 보기','전체 공시·보도 보기')
+   .replace('투자 관련 공시만 보기','투자 관련 공시·보도만 보기')
+   .replace("'일반 공시'","'일반 공시·보도'")
+   .replace("해당 기간 주요 소식　'+w.items.length+'건","주간 소식　'+w.items.filter(x=>x.date>=w.from).length+'건'+(w.items.some(x=>x.date<w.from)?'　·　별도 참고 '+w.items.filter(x=>x.date<w.from).length+'건':'')+'")
  assert(JSON.parse(next.match(dataRx)[2]).today===today)
  assert(!/brief-view\/#|[0-9]{7,}:[A-Za-z0-9_-]{30,}|[a-z]:\\Users\\|ghp_|github_pat_|-----BEGIN|[a-z\d_.+-]+@[\w.-]+\.[a-z]{2,}/i.test(next))
  assert(next.includes(digest.dashboard)&&next.includes('Content-Security-Policy'))
  fs.mkdirSync('public',{recursive:true})
  for(const file of ['index.html','public/index.html'])fs.writeFileSync(file,next)
- fs.writeFileSync('.issue.json',JSON.stringify({today,items:selection}))
+ fs.writeFileSync('.issue.json',JSON.stringify({today,weekEnding:week,items:selection}))
  console.log('Published-source inventory',items.length,'available newsletter items',selection.length,'confirmed cases as of',d.asOf)
 }
 const deadline=date=>Date.parse(date+'T08:00:00+09:00')
@@ -1157,7 +1720,7 @@ function output(k,v){fs.appendFileSync(process.env.GITHUB_OUTPUT,k+'='+v+'\n')}
 function gate(){
  const today=dateNow(),now=Date.now()
  const scheduled=process.env.GITHUB_EVENT_NAME==='schedule'
- const inTime=now>=deadline(today)-40*60000&&now<deadline(today)+3600000
+ const inTime=now>=deadline(today)-40*60000&&now<deadline(today)+(pendingWeek(today,history())?6:1)*3600000
  const d=JSON.parse(read('index.html').match(dataRx)[2])
  const complete=fs.existsSync('published.json')&&JSON.parse(read('published.json')).day===today&&d.today===today
  const run=!scheduled||inTime&&!complete&&!history().some(l=>l.date===today)
@@ -1165,13 +1728,14 @@ function gate(){
  console.log(run?'Ready for publication':'Outside slot or already processed')
 }
 function claim(){
- const {today,items}=issue(),ledger=history().filter(x=>x.date>=shift(today,-31))
+ const q=issue(),{today,items}=q,ledger=history().filter(x=>x.date>=shift(today,-62))
  assert(process.env.GITHUB_EVENT_NAME==='schedule'&&process.env.GITHUB_REF==='refs/heads/main')
+ assert.equal(q.weekEnding||null,pendingWeek(today,ledger))
  fs.writeFileSync('published.json',JSON.stringify({day:today})+'\n')
- if(!items.length){output('send','false');console.log('No fresh verified items, skipping delivery');return}
+ if(!items.length&&!q.weekEnding){output('send','false');console.log('No new daily trial items. Weekly edition unaffected.');return}
  assert(!ledger.some(h=>h.date===today))
- digest.prepare({items},today)
- ledger.push({date:today,keys:[...new Set(items.flatMap(identity))]})
+ composeIssue(q)
+ ledger.push({date:today,weekEnding:q.weekEnding||null,keys:[...new Set(items.flatMap(identity))]})
  fs.writeFileSync('ledger.json',JSON.stringify(ledger,null,2)+'\n')
  output('send','true')
 }
@@ -1191,15 +1755,16 @@ async function deliver(action){
  assert(chat.type==='private'&&String(chat.id)===owner)
  if(action==='check'){console.log('Private recipient and sender validated. No test message sent.');return}
  assert(action==='send'&&process.env.GITHUB_EVENT_NAME==='schedule'&&process.env.GITHUB_REF==='refs/heads/main')
- const {today,items}=issue()
+ const q=issue(),{today,items}=q
  const record=history().find(x=>x.date===today)
  assert(record&&items.length&&items.flatMap(identity).every(k=>record.keys.includes(k)))
- const msg=digest.prepare({items},today)
+ assert.equal(q.weekEnding||null,record.weekEnding)
+ const msg=composeIssue(q)
  await hold(deadline(today))
- assert(Date.now()>=deadline(today)&&Date.now()<deadline(today)+3600000)
+ assert(Date.now()>=deadline(today)&&Date.now()<deadline(today)+(q.weekEnding?6:1)*3600000)
  const sent=await api('sendMessage',{chat_id:owner,text:msg.html.replaceAll('<br>','\n'),parse_mode:'HTML',link_preview_options:{is_disabled:true}})
  assert(String(sent.chat.id)===owner&&sent.chat.type==='private'&&sent.message_id>0&&sent.entities.some(e=>e.url===digest.dashboard))
- console.log('Daily delivery confirmed',today,items.length)
+ console.log(q.weekEnding?'Weekly delivery confirmed':'Daily trial confirmed',today,items.length)
 }
 function test(){
  const x={date:'2026-12-29',en:'Private market co-investments',ko:'기관투자자 공동투자 동향',url:'https://www.gic.com.sg/newsroom/fixture/',kind:'news'}
