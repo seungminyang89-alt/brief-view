@@ -1685,6 +1685,11 @@ async function refresh(){
    .replace('투자 관련 공시만 보기','투자 관련 공시·보도만 보기')
    .replace("'일반 공시'","'일반 공시·보도'")
    .replace("해당 기간 주요 소식　'+w.items.length+'건","주간 소식　'+w.items.filter(x=>x.date>=w.from).length+'건'+(w.items.some(x=>x.date<w.from)?'　·　별도 참고 '+w.items.filter(x=>x.date<w.from).length+'건':'')+'")
+   .replace("script-src 'sha256-ahq9iDrgiJ1prW43Qi0HmTuFLXOu+F2O35w0KSXAzH8='","script-src 'sha256-jDy4I12r2IH3nRB3FoeHUK0ze88qvFjebvC08ksLxxE='")
+ const scripts=[...next.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+ assert.equal(scripts.length,1)
+ const codeDigest=createHash('sha256').update(scripts[0][1].replace(/\r\n/g,'\n')).digest('base64')
+ assert(next.includes("script-src 'sha256-"+codeDigest+"'"),'Page script no longer matches its approved content policy')
  assert(JSON.parse(next.match(dataRx)[2]).today===today)
  assert(!/brief-view\/#|[0-9]{7,}:[A-Za-z0-9_-]{30,}|[a-z]:\\Users\\|ghp_|github_pat_|-----BEGIN|[a-z\d_.+-]+@[\w.-]+\.[a-z]{2,}/i.test(next))
  assert(next.includes(digest.dashboard)&&next.includes('Content-Security-Policy'))
