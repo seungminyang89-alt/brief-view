@@ -886,6 +886,7 @@ const day=86400000
 const groups=[['market','시장 동향'],['coinvest','LP 공동투자'],['news','주요 소식']]
 const check=(ok,reason)=>{if(!ok)throw new Error(reason)}
 const md=s=>s.slice(5).replace('-','/')
+const issueTitle=date=>'▷ 주간 글로벌 LP 동향 ('+md(date)+')'
 const escape=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
 const kstDate=(now=Date.now())=>new Date(now+9*3600000).toISOString().slice(0,10)
@@ -967,7 +968,7 @@ function articleList(input,issued,history){
 }
 function prepare(input,issued=kstDate(),history=[]){
   const items=articleList(input,issued,history)
-  const heading='▷ 글로벌 LP 데일리 뉴스 ('+md(issued)+')'
+  const heading=issueTitle(issued)
   const link='글로벌 LP 투자 동향 대시보드 바로가기 ↗'
   const intro='ADIA·GIC·CalPERS 등 주요 LP 11곳의 분기별 출자·투자 사례를 로그인 없이 비교해 보세요.'
   const plain=[heading,'📊 '+link+'\n'+dashboard+'\n'+intro]
@@ -991,7 +992,7 @@ function prepare(input,issued=kstDate(),history=[]){
   return result
 }
 
-return {prepare,dashboard,kstDate}
+return {prepare,dashboard,kstDate,issueTitle}
 })()
 
 const day=86400000, shift=(d,k)=>new Date(Date.parse(d)+day*k).toISOString().slice(0,10)
@@ -1053,6 +1054,7 @@ function priority(a,b){
 }
 const history=()=>fs.existsSync('ledger.json')?JSON.parse(read('ledger.json')):[]
 function weeklyView(d,today){
+ d.weekly.message=d.weekly.message.replace(/^[^\r\n]+/,digest.issueTitle(d.weekly.issued))
  const end=shift(today,-(new Date(today).getUTCDay()||7)),start=shift(end,-6)
  if(d.weekly.to>=end)return
  const group={market:'글로벌 LP 동향',coinvest:'LP 공동투자',news:'주요 LP 소식'}
@@ -1060,7 +1062,7 @@ function weeklyView(d,today){
   .map(x=>({...x,title:x.en,note:x.ko,area:d.institutions[x.lp][0],source:x.lp,group:group[x.kind]}))
  if(!items.length)return
  const md=s=>s.slice(5).replace('-','/')
- const message=['▷ 글로벌 LP 데일리 뉴스 ('+md(today)+')\n'+md(start)+'–'+md(end)+' 발표·보도 기준 · 주요 소식 '+items.length+'건',...items.map(r=>['□ '+r.en,r.ko,r.url].join('\n'))].join('\n\n')
+ const message=[digest.issueTitle(today)+'\n'+md(start)+'–'+md(end)+' 발표·보도 기준 · 주요 소식 '+items.length+'건',...items.map(r=>['□ '+r.en,r.ko,r.url].join('\n'))].join('\n\n')
  d.weekly={from:start,to:end,issued:today,headline:items[0].ko,intro:'공식 발표 '+items.length+'건을 선별했습니다. 투자 단계와 금액은 각 발표의 원문에서 확인할 수 있습니다.',items,groups:[...new Set(items.map(x=>x.group))],message}
 }
 async function refresh(){
