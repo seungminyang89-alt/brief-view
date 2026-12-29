@@ -361,7 +361,7 @@ function cards(src,html,today){
   for(const {attrs,body,url} of anchors(src,html)){
     let title,raw
     if(src.id==='wire'&&/\bnewsreleaseconsolidatelink\b/.test(attrs)){
-      const match=/<h3\b[^>]*>\s*<small\b[^>]*>([^<]+)<\/small>([\s\S]*?)<\/h3>/i.exec(body)
+      const match=/<h[23]\b[^>]*>\s*<(?:small|time)\b[^>]*>([^<]+)<\/(?:small|time)>([\s\S]*?)<\/h[23]>/i.exec(body)
       if(!match)continue
       raw=match[1];title=match[2]
     }else if(src.id==='psp'){
@@ -383,9 +383,28 @@ function cards(src,html,today){
   return items
 }
 
+// This public JSON index is the one used by Temasek's own newsroom.
+const temasekArchive='https://www.temasek.com.sg/bin/public/temasek-commons/articles/list.json?'+new URLSearchParams({
+  resource:'/content/temasek-corporate/en/news-and-resources/news-room/jcr:content/article-filter-list',
+  pagePath:'/content/temasek-corporate/en/news-and-resources/news-room',
+  style:'/etc/designs/temasek-corporate/jcr:content/news-overview-page/article-filter-list',
+  start:'0','filter[]':'',selectedYear:'',selectedMonth:''
+})
 async function request(url){
-  const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(14000),headers:{Accept:'text/html,application/xml,text/xml'}})
-  if(r.status!==200||!r.body||!/(?:html|xml)/i.test(r.headers.get('content-type')||''))throw Error('No article list')
+  const json=url===temasekArchive
+  let r
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(14000),headers:{Accept:json?'application/json':'text/html,application/xml,text/xml'}})
+      if(![408,500,502,503,504].includes(r.status)||attempt)break
+      await r.body?.cancel()
+    }catch(e){
+      if(attempt||!(e.name==='TimeoutError'||/^(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/.test(e.cause?.code||'')))throw e
+    }
+    await new Promise(resolve=>setTimeout(resolve,1000))
+  }
+  const acceptable=json?/json/i:/(?:html|xml)/i
+  if(r.status!==200||!r.body||!acceptable.test(r.headers.get('content-type')||''))throw Error('No article list')
   const chunks=[];let bytes=0
   for await(const chunk of r.body){
     bytes+=chunk.byteLength
@@ -440,6 +459,16 @@ async function extra(today,read=request){
       const input=strip(await read(src.url))
       all=['temasek','qia','pif','ny'].includes(src.id)?await pages(src,input,today,read):cards(src,input,today)
     }catch{/* Unavailable or changed source. Do not redate earlier records. */}
+    if(src.id==='temasek'&&!all.length){
+      try{
+        const {articles}=JSON.parse(await read(temasekArchive))
+        for(const row of articles){
+          if(row?.categoryId!=='news'||typeof row.link!=='string'||typeof row.title!=='string'||typeof row.date!=='string')continue
+          const entry=make(src,canonical(src,row.link),row.title,row.date,today)
+          if(entry&&entry.url.includes('/news/'+entry.date.slice(0,4)+'/'))all.push(entry)
+        }
+      }catch{/* Both primary and secondary lists are unavailable. */}
+    }
     const items=[...new Map(all.filter(x=>x.date>=since(today)).map(x=>[x.url,x])).values()]
     return {items,check:{lp:src.lp,ok:all.length>0,count:items.length}}
   }))
@@ -1060,6 +1089,11 @@ async function refresh(){
  // Only new, dated releases on the publisher's own site enter the automated digest.
  const pool=items.filter(r=>r.date>=shift(today,-13)&&r.date>'2026-12-27'&&ok.some(s=>s.lp===r.lp)).slice(0,90)
  const archive=new Map((d.pulseArchive||[]).filter(x=>x.date>=shift(today,-21)).map(x=>[x.url,x]))
+ for(const r of fund.ok?fund.rows:[]){
+  if(r.date<shift(today,-13)||r.date<='2026-12-27'||r.date>today||!r.auto||r.lp!=='EIF'||r.currency!=='EUR'||!(r.amount>0))continue
+  const x={lp:r.lp,url:r.url,date:r.date,kind:'news',en:'EIF Commits €'+r.amount+' Million to '+r.name,ko:'EIF, '+r.name+'에 €'+r.amount+'mn 출자 약정'}
+  if(single(x,x.date))archive.set(x.url,x)
+ }
  for(let i=0;i<pool.length;i+=6)await Promise.all(pool.slice(i,i+6).map(async r=>{
   if(archive.has(r.url))return
   const body=await evidence(r).catch(()=>'')
@@ -1067,13 +1101,17 @@ async function refresh(){
   const info=summary.describe(r,body)
   if(!info)return
   const x={lp:r.lp,url:r.url,date:r.date,...info}
-  if(single(x,shift(x.date,0)))archive.set(x.url,x)
+  if(single(x,x.date))archive.set(x.url,x)
  }))
  d.pulseArchive=[...archive.values()].sort(priority)
  d.newsPulse=unique(d.pulseArchive.filter(r=>r.date>=shift(today,-6)))
  d.pending=deals.classify(d.news,d.rows)
  const focus=Object.values(d.coverage).flat()
  Object.assign(d,brief.makeBrief(d.news,d.rows,focus,today))
+ for(const x of d.newsPulse){
+  if(d.alertItems.some(a=>a.url===x.url))continue
+  d.alertItems.push({lp:x.lp,date:x.date,url:x.url,subject:x.en,summary:x.ko,verified:false})
+ }
  d.common=market.commonDeals(d,today)
  d.joint=market.jointCases(d)
  d.reports=market.reportCards(d.reports,today)
